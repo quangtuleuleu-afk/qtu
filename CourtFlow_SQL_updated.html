@@ -1,0 +1,2320 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CourtFlow — Đặt lịch Sân Thể thao & Bản đồ Tiện ích</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Leaflet Map CSS & JS (Sẵn sàng nhận tọa độ PostGIS từ Thành viên 2) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Be Vietnam Pro"', 'sans-serif'],
+            display: ['"Plus Jakarta Sans"', '"Be Vietnam Pro"', 'sans-serif'],
+          },
+          colors: {
+            cobalt: {
+              50: '#eff6ff',
+              100: '#dbeafe',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+              900: '#1e3a8a',
+            },
+            volt: {
+              500: '#f97316',
+              600: '#ea580c',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      font-family: 'Be Vietnam Pro', sans-serif;
+      background-color: #F4F7FB;
+      color: #0F172A;
+    }
+    .font-display {
+      font-family: 'Plus Jakarta Sans', 'Be Vietnam Pro', sans-serif;
+    }
+    #gis-map {
+      height: 100%;
+      min-height: 360px;
+      width: 100%;
+      z-index: 10;
+    }
+    .fade-in {
+      animation: fadeIn 0.25s ease-out forwards;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #e2e8f0; }
+    ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 999px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased">
+
+  <!-- HỆ THỐNG THÔNG BÁO TOAST (THAY THẾ ALERT) -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-md w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- ===================================================================== -->
+  <!-- BƯỚC 1 TRONG SƠ ĐỒ: NGƯỜI DÙNG ĐĂNG NHẬP / ĐĂNG KÝ / KHÔI PHỤC TK     -->
+  <!-- ===================================================================== -->
+  <div id="auth-screen" class="min-h-screen flex flex-col lg:flex-row bg-slate-950">
+    <!-- Cột Giới thiệu Hệ thống & Kiến trúc 3 Thành viên -->
+    <div class="lg:w-5/12 bg-gradient-to-br from-slate-900 via-cobalt-900 to-slate-950 text-white p-8 sm:p-12 flex flex-col justify-between relative overflow-hidden">
+      <div class="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-cobalt-500/20 blur-3xl pointer-events-none"></div>
+      <div class="absolute -bottom-24 -left-24 w-80 h-80 rounded-full bg-volt-500/15 blur-3xl pointer-events-none"></div>
+
+      <div class="relative z-10">
+        <div class="flex items-center gap-3 mb-8">
+          <div class="w-11 h-11 rounded-2xl bg-gradient-to-tr from-cobalt-600 to-volt-500 flex items-center justify-center shadow-lg">
+            <i data-lucide="radar" class="w-6 h-6 text-white"></i>
+          </div>
+          <div>
+            <span class="font-display font-extrabold text-2xl tracking-tight">Court<span class="text-volt-500">Flow</span></span>
+            <span class="block text-[11px] text-cobalt-200 font-medium">Spatial Court Booking</span>
+          </div>
+        </div>
+
+        <h1 class="font-display text-3xl sm:text-4xl font-extrabold leading-tight mb-4">
+          Đặt sân chuẩn xác theo khung giờ thực tế.
+        </h1>
+        <p class="text-slate-300 text-sm leading-relaxed mb-8">
+          Giao diện Front-end (Thành viên 3) tích hợp bản đồ GIS định vị cơ sở, kiểm tra trùng lịch tự động theo 6 quy tắc nghiệp vụ, hỗ trợ hủy sân giải phóng khung giờ tức thì và đề xuất dịch vụ mở rộng xung quanh.
+        </p>
+
+        <!-- Tóm tắt kiến trúc liên kết nhóm -->
+        <div class="space-y-3">
+          <div class="p-3.5 rounded-2xl bg-white/5 border border-white/10 flex items-start gap-3">
+            <span class="px-2 py-0.5 rounded-md bg-cobalt-500/30 text-cobalt-200 text-[10px] font-bold shrink-0 mt-0.5">TV 1</span>
+            <p class="text-xs text-slate-300"><strong>Backend API:</strong> Đồng bộ trạng thái đặt sân (<code class="text-volt-500">cho_xac_nhan</code>, <code class="text-volt-500">da_xac_nhan</code>, <code class="text-volt-500">da_huy</code>) & kiểm tra trùng lịch.</p>
+          </div>
+          <div class="p-3.5 rounded-2xl bg-white/5 border border-white/10 flex items-start gap-3">
+            <span class="px-2 py-0.5 rounded-md bg-emerald-500/30 text-emerald-200 text-[10px] font-bold shrink-0 mt-0.5">TV 2</span>
+            <p class="text-xs text-slate-300"><strong>CSDL & PostGIS:</strong> Chuẩn hóa 35 cơ sở thể thao, tọa độ Lat/Lng và truy vấn bán kính sân gần nhất.</p>
+          </div>
+          <div class="p-3.5 rounded-2xl bg-volt-500/15 border border-volt-500/40 flex items-start gap-3">
+            <span class="px-2 py-0.5 rounded-md bg-volt-500 text-white text-[10px] font-bold shrink-0 mt-0.5">TV 3</span>
+            <p class="text-xs text-white"><strong>Frontend UI (Bạn):</strong> Bản đồ, Chi tiết cơ sở, Chọn sân nhỏ, Timeline đặt giờ, Hủy giải phóng lịch & Dịch vụ tiện ích.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="relative z-10 mt-8 pt-5 border-t border-white/10 flex items-center justify-between text-xs text-slate-400">
+        <span>Tuân thủ sơ đồ luồng & 6 quy tắc đặt sân</span>
+        <span class="text-volt-500 font-semibold">Frontend Module</span>
+      </div>
+    </div>
+
+    <!-- Cột Form Đăng nhập / Đăng ký / Quên MK -->
+    <div class="lg:w-7/12 bg-slate-50 flex items-center justify-center p-6 sm:p-12">
+      <div class="w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-200/80 p-7 sm:p-9">
+        
+        <!-- Nút Vào nhanh để kiểm thử giao diện -->
+        <div class="mb-6 p-3.5 rounded-2xl bg-cobalt-50 border border-cobalt-200 flex items-center justify-between gap-3">
+          <div class="text-xs text-cobalt-900">
+            <p class="font-bold">Kiểm thử giao diện Thành viên 3</p>
+            <p class="text-cobalt-700 mt-0.5">Bỏ qua bước nhập liệu để vào Trang chủ ngay.</p>
+          </div>
+          <button type="button" onclick="completeLogin('Nguyễn Quang Anh Tú')" class="shrink-0 px-3.5 py-2 rounded-xl bg-cobalt-600 hover:bg-cobalt-700 text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5">
+            <span>Vào Trang chủ</span>
+            <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+
+        <!-- Tabs Xác thực -->
+        <div class="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl mb-6">
+          <button type="button" id="auth-tab-login" onclick="switchAuthTab('login')" class="py-2 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-sm transition">Đăng nhập</button>
+          <button type="button" id="auth-tab-register" onclick="switchAuthTab('register')" class="py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition">Đăng ký</button>
+          <button type="button" id="auth-tab-forgot" onclick="switchAuthTab('forgot')" class="py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition">Quên MK</button>
+        </div>
+
+        <!-- Form Đăng nhập -->
+        <form id="auth-form-login" onsubmit="handleAuthLogin(event)" class="space-y-4">
+          <div>
+            <h2 class="font-display text-xl font-bold text-slate-900">Đăng nhập hệ thống</h2>
+            <p class="text-xs text-slate-500 mt-1">Bước 1: Xác thực người dùng trước khi tìm kiếm & đặt sân.</p>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Email hoặc Số điện thoại</label>
+            <input type="text" id="login-user" required value="thanhvien3@courtflow.vn" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-cobalt-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Mật khẩu</label>
+            <input type="password" required value="123456" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-cobalt-500" />
+          </div>
+          <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 hover:bg-cobalt-600 text-white font-bold text-sm transition shadow-md">
+            Đăng nhập & Tiếp tục
+          </button>
+        </form>
+
+        <!-- Form Đăng ký -->
+        <form id="auth-form-register" onsubmit="handleAuthRegister(event)" class="space-y-4 hidden">
+          <div>
+            <h2 class="font-display text-xl font-bold text-slate-900">Đăng ký tài khoản mới</h2>
+            <p class="text-xs text-slate-500 mt-1">Tạo hồ sơ người chơi để đặt sân và lưu lịch hẹn.</p>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Họ và tên</label>
+            <input type="text" id="reg-name" required placeholder="Nhập họ tên của bạn" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-cobalt-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Email / Số điện thoại</label>
+            <input type="text" required placeholder="email@domain.com" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-cobalt-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Mật khẩu</label>
+            <input type="password" required placeholder="Tối thiểu 6 ký tự" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-cobalt-500" />
+          </div>
+          <button type="submit" class="w-full py-3 rounded-xl bg-cobalt-600 hover:bg-cobalt-700 text-white font-bold text-sm transition">
+            Hoàn tất đăng ký
+          </button>
+        </form>
+
+        <!-- Form Quên mật khẩu -->
+        <form id="auth-form-forgot" onsubmit="handleAuthForgot(event)" class="space-y-4 hidden">
+          <div>
+            <h2 class="font-display text-xl font-bold text-slate-900">Khôi phục tài khoản</h2>
+            <p class="text-xs text-slate-500 mt-1">Nhập email hoặc số điện thoại để nhận mã xác thực OTP.</p>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Thông tin liên hệ đã đăng ký</label>
+            <input type="text" required placeholder="Nhập email hoặc SĐT..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-cobalt-500" />
+          </div>
+          <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm transition">
+            Gửi mã xác nhận
+          </button>
+        </form>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- GIAO DIỆN ỨNG DỤNG CHÍNH SAU KHI ĐĂNG NHẬP                            -->
+  <!-- ===================================================================== -->
+  <div id="main-app" class="hidden min-h-screen flex flex-col">
+
+    <!-- HEADER & THANH TASKBAR LÀM NỔI BẬT TRANG ĐANG MỞ -->
+    <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="flex items-center justify-between h-16 gap-3">
+          
+          <!-- Logo bấm vào để quay thẳng về Trang chủ -->
+          <div onclick="navigateTo('home')" class="flex items-center gap-2.5 cursor-pointer group shrink-0" title="Bấm để trở về Trang chủ">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-cobalt-600 to-volt-500 text-white flex items-center justify-center shadow-sm group-hover:scale-105 transition">
+              <i data-lucide="radar" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <span class="font-display font-extrabold text-lg text-slate-900 tracking-tight">Court<span class="text-volt-500">Flow</span></span>
+              <span class="block text-[10px] text-slate-400 -mt-1 font-medium">Trang chủ & Đặt sân</span>
+            </div>
+          </div>
+
+          <!-- Taskbar Điều hướng Trung tâm (Tự động sáng nổi bật trang đang đứng) -->
+          <nav id="top-taskbar" class="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-2xl border border-slate-200/80">
+            <button type="button" data-page="home" onclick="navigateTo('home')" class="nav-item flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-white text-cobalt-700 shadow-xs transition">
+              <i data-lucide="home" class="w-4 h-4"></i>
+              <span>Trang chủ</span>
+            </button>
+            <button type="button" data-page="explore" onclick="navigateTo('explore')" class="nav-item flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 transition">
+              <i data-lucide="map" class="w-4 h-4"></i>
+              <span>Bản đồ & Chọn sân</span>
+            </button>
+            <button type="button" data-page="my-bookings" onclick="navigateTo('my-bookings')" class="nav-item flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 transition">
+              <i data-lucide="calendar-check-2" class="w-4 h-4"></i>
+              <span>Lịch đặt & Hủy sân</span>
+              <span id="nav-active-count" class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-volt-500 text-white">0</span>
+            </button>
+          </nav>
+
+          <!-- Nút Quy tắc & Tài khoản -->
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="toggleRulesModal()" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold transition">
+              <i data-lucide="shield-check" class="w-3.5 h-3.5 text-amber-600"></i>
+              <span>6 Quy tắc & API</span>
+            </button>
+            <div class="h-5 w-px bg-slate-200 hidden sm:block"></div>
+            <div class="flex items-center gap-2">
+              <span id="header-username" class="hidden lg:inline text-xs font-bold text-slate-800">Nguyễn Quang Anh Tú</span>
+              <button type="button" onclick="logoutUser()" class="p-2 rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition" title="Đăng xuất">
+                <i data-lucide="log-out" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Taskbar Mobile -->
+        <div class="flex md:hidden items-center gap-1 pb-2.5 overflow-x-auto" id="mobile-taskbar">
+          <button type="button" data-page="home" onclick="navigateTo('home')" class="m-nav-item flex-1 py-2 px-2 rounded-xl text-[11px] font-bold bg-cobalt-600 text-white text-center whitespace-nowrap">Trang chủ</button>
+          <button type="button" data-page="explore" onclick="navigateTo('explore')" class="m-nav-item flex-1 py-2 px-2 rounded-xl text-[11px] font-semibold bg-slate-100 text-slate-700 text-center whitespace-nowrap">Bản đồ & Sân</button>
+          <button type="button" data-page="my-bookings" onclick="navigateTo('my-bookings')" class="m-nav-item flex-1 py-2 px-2 rounded-xl text-[11px] font-semibold bg-slate-100 text-slate-700 text-center whitespace-nowrap">Lịch đặt / Hủy</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- DẢI ĐỊNH VỊ TRANG HIỆN TẠI (BREADCRUMB BAR) -->
+    <div class="bg-white border-b border-slate-200/70">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2 text-slate-500">
+          <button type="button" onclick="navigateTo('home')" class="hover:text-cobalt-600 font-medium flex items-center gap-1">
+            <i data-lucide="home" class="w-3.5 h-3.5"></i> Trang chủ
+          </button>
+          <span>/</span>
+          <span id="breadcrumb-current" class="font-bold text-cobalt-700 bg-cobalt-50 px-2.5 py-0.5 rounded-md">Tổng quan điều hướng</span>
+        </div>
+        <div class="text-[11px] text-slate-400">
+          Luồng chuẩn: <span class="text-slate-600 font-medium">Chọn cơ sở &rarr; Chọn sân nhỏ &rarr; Chọn giờ bắt đầu/kết thúc &rarr; Kiểm tra trùng &rarr; Xác nhận / Hủy giải phóng</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- NỘI DUNG CÁC PHÂN KHU CHÍNH -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+      <!-- ================================================================= -->
+      <!-- TRANG 1: TRANG CHỦ TỔNG QUAN (HOME DASHBOARD)                     -->
+      <!-- ================================================================= -->
+      <section id="page-home" class="page-view space-y-6 fade-in">
+        <!-- Hero Banner -->
+        <div class="bg-gradient-to-r from-slate-900 via-cobalt-900 to-cobalt-800 rounded-3xl p-6 sm:p-8 text-white shadow-lg flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
+          <div class="space-y-2.5 max-w-2xl">
+            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-volt-500 text-xs font-bold">
+              <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> Đã đăng nhập hệ thống • Sẵn sàng đặt sân
+            </span>
+            <h1 class="font-display text-2xl sm:text-3xl font-extrabold leading-tight">
+              Xin chào <span id="home-welcome-name" class="text-volt-500">Nguyễn Quang Anh Tú</span>, chọn tác vụ để bắt đầu!
+            </h1>
+            <p class="text-slate-300 text-xs sm:text-sm leading-relaxed">
+              Tra cứu vị trí các cơ sở thể thao trên bản đồ GIS, xem chi tiết từng sân nhỏ, đặt khung giờ tự do (từ giờ nào đến giờ nào) với bộ kiểm tra trùng lịch tự động hoặc quản lý hủy sân để giải phóng khung giờ.
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-3 shrink-0">
+            <button type="button" onclick="navigateTo('explore')" class="px-5 py-3 rounded-2xl bg-volt-500 hover:bg-volt-600 text-white font-bold text-xs sm:text-sm shadow-lg shadow-volt-500/30 transition flex items-center gap-2">
+              <i data-lucide="map-pin" class="w-4 h-4"></i>
+              <span>Tìm cơ sở & Đặt sân ngay</span>
+            </button>
+            <button type="button" onclick="navigateTo('my-bookings')" class="px-5 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-semibold text-xs sm:text-sm border border-white/20 transition flex items-center gap-2">
+              <i data-lucide="calendar-x-2" class="w-4 h-4"></i>
+              <span>Quản lý / Hủy lịch đặt</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 3 Thẻ Tác vụ Lớn theo đúng yêu cầu của bạn -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <!-- Thẻ 1 -->
+          <div onclick="navigateTo('explore')" class="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs hover:shadow-md hover:border-cobalt-400 transition cursor-pointer group">
+            <div class="w-12 h-12 rounded-2xl bg-cobalt-50 text-cobalt-600 group-hover:bg-cobalt-600 group-hover:text-white flex items-center justify-center mb-4 transition">
+              <i data-lucide="map" class="w-6 h-6"></i>
+            </div>
+            <div class="flex items-center justify-between mb-1.5">
+              <h2 class="font-display font-bold text-base text-slate-900">1. Bản đồ & Đặt sân theo giờ</h2>
+              <i data-lucide="arrow-right" class="w-4 h-4 text-slate-400 group-hover:text-cobalt-600 group-hover:translate-x-1 transition"></i>
+            </div>
+            <p class="text-xs text-slate-500 leading-relaxed">
+              Xem vị trí cơ sở trên bản đồ, chọn sân nhỏ (Sân Tennis 1, Sân Bóng đá...), nhập giờ bắt đầu & kết thúc để hệ thống kiểm tra trống và tính tiền.
+            </p>
+          </div>
+
+          <!-- Thẻ 2 -->
+          <div onclick="navigateTo('my-bookings')" class="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs hover:shadow-md hover:border-volt-500 transition cursor-pointer group">
+            <div class="w-12 h-12 rounded-2xl bg-orange-50 text-volt-600 group-hover:bg-volt-500 group-hover:text-white flex items-center justify-center mb-4 transition">
+              <i data-lucide="calendar-check" class="w-6 h-6"></i>
+            </div>
+            <div class="flex items-center justify-between mb-1.5">
+              <h2 class="font-display font-bold text-base text-slate-900">2. Lịch đã đặt & Hủy giải phóng</h2>
+              <i data-lucide="arrow-right" class="w-4 h-4 text-slate-400 group-hover:text-volt-600 group-hover:translate-x-1 transition"></i>
+            </div>
+            <p class="text-xs text-slate-500 leading-relaxed">
+              Theo dõi trạng thái phiếu đặt (<code class="text-cobalt-600">da_xac_nhan</code>, <code class="text-slate-600">da_huy</code>). Nếu không chơi nữa, bấm Hủy để lập tức giải phóng khung giờ trên timeline sân.
+            </p>
+          </div>
+        </div>
+
+        <!-- Khối Thống kê Nhanh & Cơ sở Sẵn sàng Đặt -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="font-display font-bold text-sm text-slate-900 flex items-center gap-2">
+                <i data-lucide="building-2" class="w-4 h-4 text-cobalt-600"></i>
+                <span>Cơ sở thể thao tiêu biểu (Có sẵn dữ liệu kiểm thử Ví dụ Tennis)</span>
+              </h3>
+              <button type="button" onclick="navigateTo('explore')" class="text-xs font-bold text-cobalt-600 hover:underline">Mở bản đồ &rarr;</button>
+            </div>
+            <div id="home-quick-facilities" class="space-y-3">
+              <!-- Render tự động -->
+            </div>
+          </div>
+
+          <div class="lg:col-span-5 bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="font-display font-bold text-sm text-slate-900 flex items-center gap-2">
+                <i data-lucide="clock" class="w-4 h-4 text-volt-500"></i>
+                <span>Lịch đặt đang hiệu lực của bạn</span>
+              </h3>
+              <button type="button" onclick="navigateTo('my-bookings')" class="text-xs font-bold text-volt-600 hover:underline">Quản lý tất cả &rarr;</button>
+            </div>
+            <div id="home-recent-bookings" class="space-y-2.5">
+              <!-- Render tự động -->
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================= -->
+      <!-- TRANG 2: BẢN ĐỒ GIS, CHI TIẾT CƠ SỞ, CHỌN SÂN NHỎ & ĐẶT LỊCH     -->
+      <!-- (Thực hiện trọn vẹn Sơ đồ luồng & 6 Quy tắc đặt sân)             -->
+      <!-- ================================================================= -->
+      <section id="page-explore" class="page-view hidden space-y-6 fade-in">
+        
+        <!-- BƯỚC 2 TRONG SƠ ĐỒ: TÌM KIẾM CƠ SỞ THỂ THAO -->
+        <div class="bg-white rounded-3xl border border-slate-200 p-5 shadow-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+            <div class="lg:col-span-4">
+              <label class="block text-[11px] font-bold text-slate-600 uppercase mb-1">Tìm kiếm cơ sở thể thao</label>
+              <div class="relative">
+                <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                <input type="text" id="search-facility-input" oninput="renderFacilitiesAndMap()" placeholder="Nhập tên cơ sở, đường, quận..." class="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-cobalt-500" />
+              </div>
+            </div>
+            <div class="lg:col-span-3">
+              <label class="block text-[11px] font-bold text-slate-600 uppercase mb-1">Bộ môn thể thao</label>
+              <select id="search-sport-filter" onchange="renderFacilitiesAndMap()" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-cobalt-500">
+                <option value="ALL">Tất cả bộ môn</option>
+                <option value="Tennis">Tennis (Có dữ liệu ví dụ chuẩn)</option>
+                <option value="Bóng đá">Bóng đá</option>
+                <option value="Cầu lông">Cầu lông</option>
+                <option value="Pickleball">Pickleball</option>
+              </select>
+            </div>
+            <div class="lg:col-span-3">
+              <label class="block text-[11px] font-bold text-slate-600 uppercase mb-1">Truy vấn bán kính PostGIS</label>
+              <select id="search-radius-filter" onchange="renderFacilitiesAndMap()" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-cobalt-500">
+                <option value="99">Tất cả khu vực Hà Nội</option>
+                <option value="2">Bán kính ≤ 2 km</option>
+                <option value="5">Bán kính ≤ 5 km</option>
+              </select>
+            </div>
+            <div class="lg:col-span-2">
+              <button type="button" onclick="resetExploreFilters()" class="w-full py-2.5 px-3 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-bold text-slate-700 transition">
+                Đặt lại bộ lọc
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- GIAO DIỆN BẢN ĐỒ & DANH SÁCH CƠ SỞ (VAI TRÒ TV 3) -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          
+          <!-- Cột Trái (5 cột): Danh sách Cơ sở & Bản đồ GIS -->
+          <div class="lg:col-span-5 space-y-4">
+            <!-- Khung Bản đồ GIS trực quan -->
+            <div class="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-xs">
+              <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+                <div class="flex items-center gap-2 text-xs font-bold">
+                  <i data-lucide="map-pin" class="w-4 h-4 text-volt-500"></i>
+                  <span>Bản đồ Tọa độ Cơ sở (GIS View)</span>
+                </div>
+                <span id="map-coord-display" class="text-[10px] font-mono text-cobalt-200">Lat/Lng: Sẵn sàng</span>
+              </div>
+              <div class="h-64 w-full relative">
+                <div id="gis-map"></div>
+              </div>
+            </div>
+
+            <!-- Danh sách Cơ sở thể thao -->
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Bước 3: Chọn Cơ sở thể thao (<span id="facility-count">0</span>)</h2>
+              </div>
+              <div id="facility-list-container" class="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
+                <!-- Render tự động -->
+              </div>
+            </div>
+          </div>
+
+          <!-- Cột Phải (7 cột): TRANG CHI TIẾT CƠ SỞ, CHỌN SÂN NHỎ & TIMELINE ĐẶT GIỜ -->
+          <div class="lg:col-span-7 space-y-5">
+            
+            <!-- Thẻ Chi tiết Cơ sở đang chọn -->
+            <div id="facility-detail-card" class="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-5">
+              <!-- Render động thông tin cơ sở, giờ mở cửa, danh sách sân nhỏ -->
+            </div>
+
+            <!-- KHỐI ĐẶT LỊCH SÂN NHỎ & KIỂM TRA 6 QUY TẮC TỰ ĐỘNG -->
+            <div id="booking-engine-card" class="bg-white rounded-3xl border-2 border-cobalt-600/20 p-6 shadow-md space-y-5">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
+                <div>
+                  <span class="text-[11px] font-bold uppercase tracking-wider text-cobalt-600">Bước 5 &rarr; Bước 9 theo Sơ đồ nghiệp vụ</span>
+                  <h3 class="font-display font-bold text-lg text-slate-900">Chọn Ngày, Giờ bắt đầu & Giờ kết thúc</h3>
+                </div>
+                <div id="selected-subcourt-badge" class="px-3 py-1.5 rounded-xl bg-cobalt-50 text-cobalt-800 text-xs font-extrabold border border-cobalt-200">
+                  Đang chọn: Sân Tennis 1
+                </div>
+              </div>
+
+              <!-- BẢNG TIMELINE CÁC LƯỢT ĐẶT TRONG NGÀY CỦA SÂN NHỎ (GIỐNG VÍ DỤ SÂN TENNIS) -->
+              <div class="bg-slate-50 rounded-2xl p-4 border border-slate-200/80 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <i data-lucide="calendar-days" class="w-4 h-4 text-cobalt-600"></i>
+                    <span class="text-xs font-bold text-slate-800">Lịch các lượt trong ngày trên sân nhỏ này:</span>
+                  </div>
+                  <input type="date" id="booking-date-input" onchange="onBookingDateOrCourtChange()" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-cobalt-500" />
+                </div>
+
+                <!-- Thanh trực quan Timeline từ 06:00 đến 22:00 -->
+                <div class="space-y-1.5">
+                  <div class="flex justify-between text-[10px] font-mono text-slate-400 px-0.5">
+                    <span>06:00</span>
+                    <span>10:00</span>
+                    <span>14:00</span>
+                    <span>18:00</span>
+                    <span>22:00</span>
+                  </div>
+                  <div id="visual-timeline-bar" class="h-7 w-full bg-emerald-100 rounded-xl overflow-hidden flex border border-emerald-300/80 relative">
+                    <!-- Các block đã đặt màu đỏ/xám sẽ được vẽ tự động theo tỉ lệ giờ -->
+                  </div>
+                  <div class="flex items-center gap-4 text-[11px] text-slate-500 pt-1">
+                    <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-xs bg-emerald-400 inline-block"></i> Khoảng thời gian còn trống</span>
+                    <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-xs bg-rose-500 inline-block"></i> Lượt đã có người đặt (Bị khóa)</span>
+                  </div>
+                </div>
+
+                <!-- Bảng chi tiết từng lượt giống hệt bảng ví dụ trong yêu cầu -->
+                <div class="overflow-x-auto bg-white rounded-xl border border-slate-200">
+                  <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr class="bg-slate-100 text-slate-600 border-b border-slate-200">
+                        <th class="py-2 px-3 font-bold">Lượt</th>
+                        <th class="py-2 px-3 font-bold">Thời gian (Từ - Đến)</th>
+                        <th class="py-2 px-3 font-bold">Trạng thái</th>
+                        <th class="py-2 px-3 font-bold text-right">Thao tác nhanh</th>
+                      </tr>
+                    </thead>
+                    <tbody id="timeline-slots-table" class="divide-y divide-slate-100">
+                      <!-- Render động các lượt & khoảng trống xen kẽ -->
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- FORM CHỌN GIỜ BẮT ĐẦU & GIỜ KẾT THÚC TỰ DO -->
+              <form id="custom-time-booking-form" onsubmit="handleValidateAndBook(event)" class="space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Giờ bắt đầu</label>
+                    <input type="time" id="input-start-time" value="08:00" step="1800" oninput="previewBookingCalculation()" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-cobalt-500" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Giờ kết thúc</label>
+                    <input type="time" id="input-end-time" value="09:30" step="1800" oninput="previewBookingCalculation()" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-cobalt-500" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Tạm tính tiền thuê</label>
+                    <div id="live-price-box" class="w-full px-3.5 py-2.5 rounded-xl bg-cobalt-50 border border-cobalt-200 text-sm font-extrabold text-cobalt-800">
+                      300.000đ (1.5 giờ)
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Nút Test Nhanh các trường hợp trong Ví dụ để kiểm tra 6 quy tắc -->
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  <span class="text-[11px] font-semibold text-slate-500">Kiểm thử nhanh ví dụ:</span>
+                  <button type="button" onclick="fillTestTime('08:30', '09:30')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold transition">
+                    Thử 08:30–09:30 (Báo trùng lịch)
+                  </button>
+                  <button type="button" onclick="fillTestTime('08:00', '09:00')" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold transition">
+                    Thử 08:00–09:00 (Hợp lệ)
+                  </button>
+                  <button type="button" onclick="fillTestTime('09:00', '09:30')" class="px-2.5 py-1 rounded-lg bg-cobalt-50 hover:bg-cobalt-100 text-cobalt-700 border border-cobalt-200 text-[11px] font-semibold transition">
+                    Thử nối tiếp 09:00–09:30 (Quy tắc 4)
+                  </button>
+                </div>
+
+                <!-- Hộp thông báo kết quả kiểm tra quy tắc (Lỗi / Thành công) -->
+                <div id="validation-feedback-box" class="hidden p-3.5 rounded-2xl text-xs font-medium"></div>
+
+                <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+                  <p class="text-[11px] text-slate-500">
+                    Hệ thống tự động kiểm tra 6 quy tắc trước khi ghi nhận & xác nhận đặt sân.
+                  </p>
+                  <button type="submit" id="submit-booking-btn" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-cobalt-600 hover:bg-cobalt-700 text-white font-bold text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2">
+                    <i data-lucide="check-circle" class="w-4 h-4"></i>
+                    <span>Kiểm tra & Xác nhận đặt sân</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================= -->
+      <!-- TRANG 3: QUẢN LÝ LỊCH ĐẶT & HỦY SÂN GIẢI PHÓNG KHUNG GIỜ          -->
+      <!-- (Thực hiện Quy tắc 6: Khi người dùng hủy đặt, lịch được giải phóng) -->
+      <!-- ================================================================= -->
+      <section id="page-my-bookings" class="page-view hidden space-y-6 fade-in">
+        <div class="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 class="font-display text-xl sm:text-2xl font-bold text-slate-900">Quản lý Lịch đặt sân & Giải phóng khung giờ</h1>
+            <p class="text-xs sm:text-sm text-slate-500 mt-1">
+              Theo Quy tắc #6: Nếu không chơi nữa, bạn bấm <strong>"Hủy đặt sân"</strong> — hệ thống lập tức chuyển trạng thái sang <code class="text-rose-600 font-bold">da_huy</code> và giải phóng khung giờ trên timeline để người khác đặt.
+            </p>
+          </div>
+          <button type="button" onclick="navigateTo('explore')" class="shrink-0 px-4 py-2.5 rounded-xl bg-cobalt-600 hover:bg-cobalt-700 text-white text-xs font-bold transition flex items-center gap-1.5">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>Đặt thêm lượt mới</span>
+          </button>
+        </div>
+
+        <!-- Bộ lọc trạng thái phiếu đặt -->
+        <div class="flex flex-wrap gap-2">
+          <button type="button" onclick="filterMyBookings('ALL')" data-bfilter="ALL" class="bfilter-btn px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white">Tất cả lượt đặt</button>
+          <button type="button" onclick="filterMyBookings('da_xac_nhan')" data-bfilter="da_xac_nhan" class="bfilter-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700">Đã xác nhận (Đang giữ sân)</button>
+          <button type="button" onclick="filterMyBookings('da_huy')" data-bfilter="da_huy" class="bfilter-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700">Đã hủy (Đã giải phóng giờ)</button>
+        </div>
+
+        <!-- Danh sách các phiếu đặt sân -->
+        <div id="my-bookings-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Render tự động -->
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL HIỂN THỊ 6 QUY TẮC THỐNG NHẤT & CẤU TRÚC API KẾT NỐI NHÓM       -->
+  <!-- ===================================================================== -->
+  <div id="rules-modal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto space-y-5">
+      <div class="flex items-start justify-between border-b border-slate-100 pb-4">
+        <div>
+          <h3 class="font-display font-bold text-lg text-slate-900">6 Quy tắc Đặt sân Thống nhất & Schema Kết nối Nhóm</h3>
+          <p class="text-xs text-slate-500 mt-0.5">Chuẩn hóa giữa Thành viên 1 (Backend), Thành viên 2 (GIS/DB) và Thành viên 3 (Frontend)</p>
+        </div>
+        <button type="button" onclick="toggleRulesModal()" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+          <strong class="text-cobalt-700">Quy tắc 1:</strong> Thời gian kết thúc phải lớn hơn thời gian bắt đầu (<code class="font-mono">end > start</code>).
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+          <strong class="text-cobalt-700">Quy tắc 2:</strong> Không được đặt sân ngoài giờ hoạt động của cơ sở (<code class="font-mono">06:00 - 22:00</code>).
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+          <strong class="text-cobalt-700">Quy tắc 3:</strong> Không đặt trùng thời gian trên cùng một sân nhỏ (<code class="font-mono">start &lt; b.end && end &gt; b.start</code>).
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+          <strong class="text-cobalt-700">Quy tắc 4:</strong> Cho phép hai lượt đặt nối tiếp nhau (VD: <code class="font-mono">08:00–09:00</code> và <code class="font-mono">09:00–10:00</code>).
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+          <strong class="text-cobalt-700">Quy tắc 5:</strong> Sân đang bảo trì (<code class="font-mono">bao_tri</code>) hoặc ngừng hoạt động không được đặt.
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+          <strong class="text-cobalt-700">Quy tắc 6:</strong> Khi người dùng hủy đặt (<code class="font-mono">da_huy</code>), lịch lập tức được giải phóng.
+        </div>
+      </div>
+
+      <div class="bg-slate-900 text-slate-200 p-4 rounded-2xl font-mono text-[11px] overflow-x-auto">
+        <p class="text-volt-500 mb-1">// Cấu trúc JSON chuẩn ở đầu thẻ &lt;script&gt; để nối API TV1 & CSDL TV2:</p>
+        <pre>FACILITIES_DATA = [{ id, name, address, lat, lng, open_time, close_time, status, sub_courts: [...] }]
+BOOKINGS_DATA   = [{ id, facility_id, sub_court_id, date, start_time, end_time, status: "da_xac_nhan" | "da_huy" }]</pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- LOGIC JAVASCRIPT: DỮ LIỆU CHUẨN, BẢN ĐỒ GIS & ENGINE 6 QUY TẮC        -->
+  <!-- ===================================================================== -->
+  <script>
+    /**
+     * =========================================================================
+     * 1. DỮ LIỆU CƠ SỞ THỂ THAO & SÂN NHỎ (CHUẨN HÓA ĐỂ NỐI DB THÀNH VIÊN 2)
+     * Bao gồm ví dụ Sân Tennis trong đề bài để kiểm thử trực quan ngay lập tức.
+     * =========================================================================
+     */
+    const FACILITIES_DATA = [
+  {
+    "id": "CS-4",
+    "db_id": 4,
+    "name": "T05_CO_SO_FIXTURE",
+    "sport_main": "Bóng đá",
+    "address": "Dia chi fixture T05",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "08:00",
+    "close_time": "22:00",
+    "status": "hoat_dong",
+    "phone": null,
+    "sub_courts": [
+      {
+        "id": "SAN-4",
+        "db_id": 4,
+        "name": "Bóng đá (Mã sân 4)",
+        "sport": "Bóng đá",
+        "price_per_hour": 200000.0,
+        "status": "hoat_dong",
+        "db_status": "dang_hoat_dong",
+        "court_count": 2,
+        "note": "Đang hoạt động · Số lượng: 2"
+      }
+    ]
+  },
+  {
+    "id": "CS-6",
+    "db_id": 6,
+    "name": "T07_TEST_CO_SO",
+    "sport_main": "Cầu lông",
+    "address": "Fixture test T07",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "06:00",
+    "close_time": "23:00",
+    "status": "hoat_dong",
+    "phone": null,
+    "sub_courts": [
+      {
+        "id": "SAN-6",
+        "db_id": 6,
+        "name": "Cầu lông (Mã sân 6)",
+        "sport": "Cầu lông",
+        "price_per_hour": 100000.0,
+        "status": "hoat_dong",
+        "db_status": "dang_hoat_dong",
+        "court_count": 1,
+        "note": "Đang hoạt động · Số lượng: 1"
+      }
+    ]
+  },
+  {
+    "id": "CS-7",
+    "db_id": 7,
+    "name": "Sân Bóng 99 Định Công",
+    "sport_main": "Bóng đá",
+    "address": "Ng. 99 P. Định Công Hạ, Định Công, Hà Nội 100000",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "Chưa cập nhật",
+    "close_time": "Chưa cập nhật",
+    "status": "hoat_dong",
+    "phone": "0833 563 356",
+    "sub_courts": [
+      {
+        "id": "SAN-34",
+        "db_id": 34,
+        "name": "Bóng đá (Mã sân 34)",
+        "sport": "Bóng đá",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 11,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-8",
+    "db_id": 8,
+    "name": "Sân Pickleball Chương Dương",
+    "sport_main": "Pickleball",
+    "address": "237 P. Phú Viên, Lâm Du, Bồ Đề, Hà Nội 125355",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "00:00",
+    "close_time": "24:00",
+    "status": "hoat_dong",
+    "phone": "0839 338 833",
+    "sub_courts": [
+      {
+        "id": "SAN-7",
+        "db_id": 7,
+        "name": "Pickleball (Mã sân 7)",
+        "sport": "Pickleball",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 16,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-9",
+    "db_id": 9,
+    "name": "Sân bóng chuyền Đại học Thủy Lợi",
+    "sport_main": "Bóng chuyền",
+    "address": "Ngh. 95/8 P. Chùa Bộc, P. Trung Liệt, Kim Liên, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "05:00",
+    "close_time": "23:00",
+    "status": "hoat_dong",
+    "phone": null,
+    "sub_courts": [
+      {
+        "id": "SAN-35",
+        "db_id": 35,
+        "name": "Bóng chuyền (Mã sân 35)",
+        "sport": "Bóng chuyền",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 2,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-10",
+    "db_id": 10,
+    "name": "Sân Tennis Vạn Bảo",
+    "sport_main": "Tennis",
+    "address": "73 P. Vạn Bảo, Ngọc Hà, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "Chưa cập nhật",
+    "close_time": "Chưa cập nhật",
+    "status": "hoat_dong",
+    "phone": null,
+    "sub_courts": [
+      {
+        "id": "SAN-36",
+        "db_id": 36,
+        "name": "Tennis (Mã sân 36)",
+        "sport": "Tennis",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 4,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-11",
+    "db_id": 11,
+    "name": "Trung Tâm Bóng Rổ Firesport 1",
+    "sport_main": "Bóng rổ",
+    "address": "Sân vận động, Quần Ngựa/55 P. Đốc Ngữ, Ngọc Hà, Hà Nội 10000",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "08:00",
+    "close_time": "20:00",
+    "status": "hoat_dong",
+    "phone": "0987 981 189",
+    "sub_courts": [
+      {
+        "id": "SAN-8",
+        "db_id": 8,
+        "name": "Bóng rổ (Mã sân 8)",
+        "sport": "Bóng rổ",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 1,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      },
+      {
+        "id": "SAN-22",
+        "db_id": 22,
+        "name": "Bóng rổ (Mã sân 22)",
+        "sport": "Bóng rổ",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 1,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-12",
+    "db_id": 12,
+    "name": "Trung tâm dạy cầu lông Đức Thảo – CS2",
+    "sport_main": "Cầu lông",
+    "address": "52 P. Tân Ấp, Ấp Thạnh Vinh, Hồng Hà, Hà Nội 11116",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "05:00",
+    "close_time": "23:00",
+    "status": "hoat_dong",
+    "phone": "0987 296 094",
+    "sub_courts": [
+      {
+        "id": "SAN-9",
+        "db_id": 9,
+        "name": "Cầu lông (Mã sân 9)",
+        "sport": "Cầu lông",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 5,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-13",
+    "db_id": 13,
+    "name": "Sân cầu lông Lĩnh Nam",
+    "sport_main": "Cầu lông",
+    "address": "255, Đ. Lĩnh Nam/Ngách 47/7 Tổ 29, Vĩnh Hưng, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "00:00",
+    "close_time": "24:00",
+    "status": "hoat_dong",
+    "phone": "0385 060 607",
+    "sub_courts": [
+      {
+        "id": "SAN-10",
+        "db_id": 10,
+        "name": "Cầu lông (Mã sân 10)",
+        "sport": "Cầu lông",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 4,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-14",
+    "db_id": 14,
+    "name": "Sân bóng chuyền Thông Tin",
+    "sport_main": "Bóng chuyền",
+    "address": "XRWM+4JC, P. Nguyễn Lân, Phương Liệt, Hà Nội (ghim phụ liền kề: XRWM+3JX)",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "Chưa cập nhật",
+    "close_time": "Chưa cập nhật",
+    "status": "hoat_dong",
+    "phone": null,
+    "sub_courts": [
+      {
+        "id": "SAN-11",
+        "db_id": 11,
+        "name": "Bóng chuyền (Mã sân 11)",
+        "sport": "Bóng chuyền",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 2,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-15",
+    "db_id": 15,
+    "name": "Sân Bóng Đầm Hồng 2",
+    "sport_main": "Bóng đá",
+    "address": "Phương Liệt, Hà Nội (Khu vực hồ Đầm Hồng theo danh mục gốc)",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "06:00",
+    "close_time": "22:00",
+    "status": "hoat_dong",
+    "phone": "0961 977 103",
+    "sub_courts": [
+      {
+        "id": "SAN-23",
+        "db_id": 23,
+        "name": "Bóng đá (Mã sân 23)",
+        "sport": "Bóng đá",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 9,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-16",
+    "db_id": 16,
+    "name": "Sân Bóng Long Biên",
+    "sport_main": "Bóng đá",
+    "address": "2 P. Phúc Tân, Hồng Hà, Hà Nội 100000",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "00:00",
+    "close_time": "24:00",
+    "status": "hoat_dong",
+    "phone": "0969 799 235",
+    "sub_courts": [
+      {
+        "id": "SAN-24",
+        "db_id": 24,
+        "name": "Bóng đá (Mã sân 24)",
+        "sport": "Bóng đá",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 2,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-17",
+    "db_id": 17,
+    "name": "Sân bóng Ven Đê 4",
+    "sport_main": "Bóng đá",
+    "address": "8 Phố Bồ Đề Bồ Đề, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "Chưa cập nhật",
+    "close_time": "Chưa cập nhật",
+    "status": "hoat_dong",
+    "phone": "0358 787 686",
+    "sub_courts": [
+      {
+        "id": "SAN-25",
+        "db_id": 25,
+        "name": "Bóng đá (Mã sân 25)",
+        "sport": "Bóng đá",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 6,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-18",
+    "db_id": 18,
+    "name": "Sân Pickleball Ven Đê 4",
+    "sport_main": "Pickleball",
+    "address": "8 - ngõ 1 P.Trịnh Tố Tâm, Lâm Du, Bồ Đề, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "06:00",
+    "close_time": "23:00",
+    "status": "hoat_dong",
+    "phone": "0943 137 986",
+    "sub_courts": [
+      {
+        "id": "SAN-37",
+        "db_id": 37,
+        "name": "Pickleball (Mã sân 37)",
+        "sport": "Pickleball",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 14,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-19",
+    "db_id": 19,
+    "name": "Sân Liên đoàn Pickleball Hà Nội",
+    "sport_main": "Pickleball",
+    "address": "1 Đ. Lý Sơn, Bồ Đề, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "05:00",
+    "close_time": "23:00",
+    "status": "hoat_dong",
+    "phone": "0982 338 395",
+    "sub_courts": [
+      {
+        "id": "SAN-38",
+        "db_id": 38,
+        "name": "Pickleball (Mã sân 38)",
+        "sport": "Pickleball",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 10,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-20",
+    "db_id": 20,
+    "name": "Sân Tennis Võ Thị Sáu",
+    "sport_main": "Tennis",
+    "address": "CV Tuổi Trẻ (Ngã 3, 99 P. Võ Thị Sáu, Bạch Mai, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "Chưa cập nhật",
+    "close_time": "Chưa cập nhật",
+    "status": "hoat_dong",
+    "phone": "0986 336 288",
+    "sub_courts": [
+      {
+        "id": "SAN-12",
+        "db_id": 12,
+        "name": "Tennis (Mã sân 12)",
+        "sport": "Tennis",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 4,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      },
+      {
+        "id": "SAN-26",
+        "db_id": 26,
+        "name": "Tennis (Mã sân 26)",
+        "sport": "Tennis",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 3,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-21",
+    "db_id": 21,
+    "name": "Sân Tennis Quan Hoa",
+    "sport_main": "Tennis",
+    "address": "2QJW+HV6, Ng. 165 Đ. Cầu Giấy Cầu Giấy, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "Chưa cập nhật",
+    "close_time": "Chưa cập nhật",
+    "status": "hoat_dong",
+    "phone": null,
+    "sub_courts": [
+      {
+        "id": "SAN-13",
+        "db_id": 13,
+        "name": "Tennis (Mã sân 13)",
+        "sport": "Tennis",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 5,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-22",
+    "db_id": 22,
+    "name": "Sân bóng rổ The Puzzle",
+    "sport_main": "Bóng rổ",
+    "address": "Ng. 12 P. Núi Trúc, Giảng Võ, Hà Nội 100000",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "00:00",
+    "close_time": "24:00",
+    "status": "hoat_dong",
+    "phone": "0369 993 662",
+    "sub_courts": [
+      {
+        "id": "SAN-14",
+        "db_id": 14,
+        "name": "Bóng rổ (Mã sân 14)",
+        "sport": "Bóng rổ",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 1,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-23",
+    "db_id": 23,
+    "name": "Sân Cầu Lông Vina Badminton – Tổng Cục 5",
+    "sport_main": "Cầu lông",
+    "address": "Đ. Số 1, Tổng Cục 5, Thanh Liệt, Hà Nội 100000",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "06:00",
+    "close_time": "24:00",
+    "status": "hoat_dong",
+    "phone": "0986 907 380",
+    "sub_courts": [
+      {
+        "id": "SAN-39",
+        "db_id": 39,
+        "name": "Cầu lông (Mã sân 39)",
+        "sport": "Cầu lông",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 10,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-24",
+    "db_id": 24,
+    "name": "Sân Cầu Lông Vui Sport",
+    "sport_main": "Cầu lông",
+    "address": "3VCM+G7M, Việt Hưng, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "05:00",
+    "close_time": "24:00",
+    "status": "hoat_dong",
+    "phone": "0353 840 931",
+    "sub_courts": [
+      {
+        "id": "SAN-15",
+        "db_id": 15,
+        "name": "Cầu lông (Mã sân 15)",
+        "sport": "Cầu lông",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 4,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-25",
+    "db_id": 25,
+    "name": "Sân Cầu Lông Quốc Học Badminton",
+    "sport_main": "Cầu lông",
+    "address": "134 P. Đức Giang, Việt Hưng, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "00:00",
+    "close_time": "24:00",
+    "status": "hoat_dong",
+    "phone": "0822 418 899",
+    "sub_courts": [
+      {
+        "id": "SAN-16",
+        "db_id": 16,
+        "name": "Cầu lông (Mã sân 16)",
+        "sport": "Cầu lông",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 2,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-26",
+    "db_id": 26,
+    "name": "Sân Pickleball Thành Đạt (Trương Công Giai)",
+    "sport_main": "Pickleball",
+    "address": "79 P. Trương Công Giai, Cầu Giấy, Hà Nội 100000",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "Chưa cập nhật",
+    "close_time": "Chưa cập nhật",
+    "status": "hoat_dong",
+    "phone": null,
+    "sub_courts": [
+      {
+        "id": "SAN-17",
+        "db_id": 17,
+        "name": "Pickleball (Mã sân 17)",
+        "sport": "Pickleball",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 8,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-27",
+    "db_id": 27,
+    "name": "Tháp Hà Nội Pickleball Club",
+    "sport_main": "Pickleball",
+    "address": "49 P. Hai Bà Trưng, Cửa Nam, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "Chưa cập nhật",
+    "close_time": "Chưa cập nhật",
+    "status": "hoat_dong",
+    "phone": null,
+    "sub_courts": [
+      {
+        "id": "SAN-27",
+        "db_id": 27,
+        "name": "Pickleball (Mã sân 27)",
+        "sport": "Pickleball",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 5,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-28",
+    "db_id": 28,
+    "name": "Sân bóng Hồng Quang",
+    "sport_main": "Bóng đá",
+    "address": "XRFJ+CPW, Định Công, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "Chưa cập nhật",
+    "close_time": "Chưa cập nhật",
+    "status": "hoat_dong",
+    "phone": "0979 030 550",
+    "sub_courts": [
+      {
+        "id": "SAN-28",
+        "db_id": 28,
+        "name": "Bóng đá (Mã sân 28)",
+        "sport": "Bóng đá",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 3,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-29",
+    "db_id": 29,
+    "name": "Sân Tennis Đại Kim",
+    "sport_main": "Tennis",
+    "address": "XRHP+3Q4, Định Công, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "00:00",
+    "close_time": "24:00",
+    "status": "hoat_dong",
+    "phone": null,
+    "sub_courts": [
+      {
+        "id": "SAN-18",
+        "db_id": 18,
+        "name": "Tennis (Mã sân 18)",
+        "sport": "Tennis",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 4,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-30",
+    "db_id": 30,
+    "name": "Sân bóng Định Công 2",
+    "sport_main": "Bóng đá",
+    "address": "161 P. Trần Hòa, Định Công Thượng, Định Công, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "Chưa cập nhật",
+    "close_time": "Chưa cập nhật",
+    "status": "hoat_dong",
+    "phone": null,
+    "sub_courts": [
+      {
+        "id": "SAN-29",
+        "db_id": 29,
+        "name": "Bóng đá (Mã sân 29)",
+        "sport": "Bóng đá",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 1,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-31",
+    "db_id": 31,
+    "name": "Sân bóng Hoa Mừng – Ga Giáp Bát",
+    "sport_main": "Bóng đá",
+    "address": "XRHQ+XHQ, Unnamed RoĐịnh Công, Định Công, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "Chưa cập nhật",
+    "close_time": "Chưa cập nhật",
+    "status": "hoat_dong",
+    "phone": "0792 365 485",
+    "sub_courts": [
+      {
+        "id": "SAN-30",
+        "db_id": 30,
+        "name": "Bóng đá (Mã sân 30)",
+        "sport": "Bóng đá",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 1,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-32",
+    "db_id": 32,
+    "name": "PickZone TTTT BCA",
+    "sport_main": "Pickleball",
+    "address": "396 Nguyễn Xiển, Thanh Quang, Định Công, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "Chưa cập nhật",
+    "close_time": "Chưa cập nhật",
+    "status": "hoat_dong",
+    "phone": "0901 482 848",
+    "sub_courts": [
+      {
+        "id": "SAN-19",
+        "db_id": 19,
+        "name": "Pickleball (Mã sân 19)",
+        "sport": "Pickleball",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 12,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-33",
+    "db_id": 33,
+    "name": "Sân Tennis Pickleball Ba Dứa Nguyễn Xiển",
+    "sport_main": "Tennis",
+    "address": "Sun C, The Manor Central Park, Nguyễn Xiển, Định Công, Hà Nội 100000",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "00:00",
+    "close_time": "24:00",
+    "status": "hoat_dong",
+    "phone": "0977 151 590",
+    "sub_courts": [
+      {
+        "id": "SAN-20",
+        "db_id": 20,
+        "name": "Tennis (Mã sân 20)",
+        "sport": "Tennis",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 1,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      },
+      {
+        "id": "SAN-31",
+        "db_id": 31,
+        "name": "Tennis (Mã sân 31)",
+        "sport": "Tennis",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 1,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-34",
+    "db_id": 34,
+    "name": "Sân cầu lông A&C 32 Đại Từ",
+    "sport_main": "Cầu lông",
+    "address": "32 P. Đại Từ, Định Công, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "00:00",
+    "close_time": "24:00",
+    "status": "hoat_dong",
+    "phone": "0395 265 816",
+    "sub_courts": [
+      {
+        "id": "SAN-21",
+        "db_id": 21,
+        "name": "Cầu lông (Mã sân 21)",
+        "sport": "Cầu lông",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 10,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-35",
+    "db_id": 35,
+    "name": "Sân Pickle Ball 163 Trần Hòa",
+    "sport_main": "Pickleball",
+    "address": "163 P. Trần Hòa, Định Công, Hà Nội",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "05:00",
+    "close_time": "23:00",
+    "status": "hoat_dong",
+    "phone": "0981 298 163",
+    "sub_courts": [
+      {
+        "id": "SAN-32",
+        "db_id": 32,
+        "name": "Pickleball (Mã sân 32)",
+        "sport": "Pickleball",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 9,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  },
+  {
+    "id": "CS-36",
+    "db_id": 36,
+    "name": "Dai Kim Pickleball Complex",
+    "sport_main": "Pickleball",
+    "address": "TT4C-5 khu nhà ở thấp tầng, khu đô thị mới, Định Công, Hà Nội 10000",
+    "distance_km": 0,
+    "lat": null,
+    "lng": null,
+    "open_time": "06:00",
+    "close_time": "24:00",
+    "status": "hoat_dong",
+    "phone": "0976 904 433",
+    "sub_courts": [
+      {
+        "id": "SAN-33",
+        "db_id": 33,
+        "name": "Pickleball (Mã sân 33)",
+        "sport": "Pickleball",
+        "price_per_hour": 0,
+        "status": "bao_tri",
+        "db_status": "tam_ngung",
+        "court_count": 9,
+        "note": "Số lượng theo CSV FINAL(4), chưa xác minh; không dùng đặt sân."
+      }
+    ]
+  }
+];
+
+    const TODAY_STR = new Date().toISOString().split('T')[0];
+    let BOOKINGS_DATA = [
+  {
+    "id": "DB-6",
+    "facility_id": "CS-4",
+    "facility_name": "T05_CO_SO_FIXTURE",
+    "sub_court_id": "SAN-4",
+    "sub_court_name": "Bóng đá (Mã sân 4)",
+    "date": "2026-12-04",
+    "start_time": "10:00",
+    "end_time": "11:00",
+    "total_price": 0,
+    "booked_by": "T05_NGUOI_DUNG_A",
+    "is_mine": false,
+    "status": "cho_xac_nhan"
+  },
+  {
+    "id": "DB-7",
+    "facility_id": "CS-4",
+    "facility_name": "T05_CO_SO_FIXTURE",
+    "sub_court_id": "SAN-4",
+    "sub_court_name": "Bóng đá (Mã sân 4)",
+    "date": "2026-12-04",
+    "start_time": "10:30",
+    "end_time": "11:30",
+    "total_price": 0,
+    "booked_by": "T05_NGUOI_DUNG_B",
+    "is_mine": false,
+    "status": "cho_xac_nhan"
+  },
+  {
+    "id": "DB-16",
+    "facility_id": "CS-6",
+    "facility_name": "T07_TEST_CO_SO",
+    "sub_court_id": "SAN-6",
+    "sub_court_name": "Cầu lông (Mã sân 6)",
+    "date": "2026-12-12",
+    "start_time": "13:00",
+    "end_time": "14:00",
+    "total_price": 100000.0,
+    "booked_by": "T07_TEST_NGUOI_DUNG_A",
+    "is_mine": false,
+    "status": "cho_xac_nhan"
+  }
+];
+
+    // Trạng thái điều hướng & lựa chọn hiện tại của Thành viên 3
+    let appState = {
+      currentUser: "Nguyễn Quang Anh Tú",
+      selectedFacilityId: "CS-4",
+      selectedSubCourtId: "SAN-4",
+      selectedDate: TODAY_STR,
+      bookingFilter: "ALL",
+      mapInstance: null,
+      mapMarkers: []
+    };
+
+    /**
+     * =========================================================================
+     * 3. HÀM TIỆN ÍCH CHUYỂN ĐỔI THỜI GIAN & KIỂM TRA 6 QUY TẮC THỐNG NHẤT
+     * =========================================================================
+     */
+    function timeToMinutes(timeStr) {
+      if (!timeStr) return 0;
+      const [h, m] = timeStr.split(':').map(Number);
+      return h * 60 + m;
+    }
+
+    function formatCurrency(amount) {
+      return amount.toLocaleString('vi-VN') + 'đ';
+    }
+
+    /**
+     * Bộ kiểm tra 6 Quy tắc thống nhất (Core Validation Engine)
+     */
+    function validateBookingRules(facility, subCourt, dateStr, startTime, endTime) {
+      // Quy tắc 5: Sân đang bảo trì hoặc ngừng hoạt động không được đặt
+      if (facility.status !== 'hoat_dong') {
+        return { valid: false, reason: `Vi phạm Quy tắc #5: Cơ sở "${facility.name}" hiện đang ngừng hoạt động.` };
+      }
+      if (!subCourt || subCourt.status !== 'hoat_dong') {
+        return { valid: false, reason: `Vi phạm Quy tắc #5: Sân nhỏ "${subCourt ? subCourt.name : ''}" hiện đang bảo trì, không thể đặt lịch.` };
+      }
+
+      const startMin = timeToMinutes(startTime);
+      const endMin = timeToMinutes(endTime);
+      const openMin = timeToMinutes(facility.open_time);
+      const closeMin = timeToMinutes(facility.close_time);
+
+      // Quy tắc 1: Thời gian kết thúc phải lớn hơn thời gian bắt đầu
+      if (endMin <= startMin) {
+        return { valid: false, reason: `Vi phạm Quy tắc #1: Thời gian kết thúc (${endTime}) phải lớn hơn thời gian bắt đầu (${startTime}).` };
+      }
+
+      // Quy tắc 2: Không được đặt sân ngoài giờ hoạt động
+      if (startMin < openMin || endMin > closeMin) {
+        return { valid: false, reason: `Vi phạm Quy tắc #2: Khung giờ ${startTime}–${endTime} nằm ngoài giờ hoạt động của cơ sở (${facility.open_time}–${facility.close_time}).` };
+      }
+
+      // Quy tắc 3 & Quy tắc 4 & Quy tắc 6:
+      // Chỉ xét các lịch đang có hiệu lực (status !== 'da_huy') trên cùng sân nhỏ và cùng ngày.
+      // Hai khoảng [startMin, endMin] và [bStart, bEnd] trùng nhau khi: startMin < bEnd && endMin > bStart
+      // (Nếu startMin === bEnd hoặc endMin === bStart -> hai lượt nối tiếp nhau -> Quy tắc 4 cho phép!)
+      const activeBookings = BOOKINGS_DATA.filter(b =>
+        b.sub_court_id === subCourt.id &&
+        b.date === dateStr &&
+        b.status !== 'da_huy'
+      );
+
+      for (const b of activeBookings) {
+        const bStart = timeToMinutes(b.start_time);
+        const bEnd = timeToMinutes(b.end_time);
+        if (startMin < bEnd && endMin > bStart) {
+          return {
+            valid: false,
+            reason: `Vi phạm Quy tắc #3 (Trùng lịch): Khung giờ ${startTime}–${endTime} bị trùng với lượt đã đặt ${b.start_time}–${b.end_time}. Vui lòng chọn giờ khác!`
+          };
+        }
+      }
+
+      // Hợp lệ toàn bộ -> Tính tiền thuê theo thời lượng
+      const durationHours = (endMin - startMin) / 60;
+      const totalPrice = Math.round(durationHours * subCourt.price_per_hour);
+
+      return {
+        valid: true,
+        durationHours,
+        totalPrice
+      };
+    }
+
+    /**
+     * =========================================================================
+     * 4. XỬ LÝ ĐĂNG NHẬP & ĐIỀU HƯỚNG TRANG (LÀM NỔI BẬT TRANG ĐANG MỞ)
+     * =========================================================================
+     */
+    function switchAuthTab(tab) {
+      ['login', 'register', 'forgot'].forEach(t => {
+        document.getElementById(`auth-form-${t}`).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById(`auth-tab-${t}`);
+        btn.className = t === tab
+          ? "py-2 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-sm transition"
+          : "py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition";
+      });
+    }
+
+    function handleAuthLogin(e) {
+      e.preventDefault();
+      const val = document.getElementById('login-user').value.trim();
+      completeLogin(val || "Nguyễn Quang Anh Tú");
+    }
+
+    function handleAuthRegister(e) {
+      e.preventDefault();
+      const name = document.getElementById('reg-name').value.trim();
+      showToast("Đăng ký thành công! Đang vào Trang chủ...", "success");
+      completeLogin(name || "Thành viên mới");
+    }
+
+    function handleAuthForgot(e) {
+      e.preventDefault();
+      showToast("Đã gửi mã khôi phục tài khoản tới liên hệ của bạn.", "info");
+      switchAuthTab('login');
+    }
+
+    function completeLogin(userName) {
+      appState.currentUser = userName;
+      document.getElementById('header-username').textContent = userName;
+      document.getElementById('home-welcome-name').textContent = userName;
+      document.getElementById('auth-screen').classList.add('hidden');
+      document.getElementById('main-app').classList.remove('hidden');
+
+      document.getElementById('booking-date-input').value = appState.selectedDate;
+      navigateTo('home');
+      showToast(`Chào mừng ${userName} đăng nhập thành công!`, "success");
+    }
+
+    function logoutUser() {
+      document.getElementById('main-app').classList.add('hidden');
+      document.getElementById('auth-screen').classList.remove('hidden');
+      showToast("Đã đăng xuất về màn hình đăng nhập.", "info");
+    }
+
+    function navigateTo(pageKey) {
+      const pages = ['home', 'explore', 'my-bookings'];
+      const pageTitles = {
+        'home': 'Trang chủ tổng quan',
+        'explore': 'Bản đồ GIS, Chi tiết cơ sở & Chọn sân đặt giờ',
+        'my-bookings': 'Lịch đã đặt & Hủy sân giải phóng giờ',
+      };
+
+      pages.forEach(p => {
+        document.getElementById(`page-${p}`).classList.toggle('hidden', p !== pageKey);
+      });
+
+      // Cập nhật Breadcrumb báo vị trí trang hiện tại
+      document.getElementById('breadcrumb-current').textContent = pageTitles[pageKey] || 'Trang chủ';
+
+      // Làm nổi bật nút trên Taskbar Desktop
+      document.querySelectorAll('#top-taskbar .nav-item').forEach(btn => {
+        if (btn.dataset.page === pageKey) {
+          btn.className = "nav-item flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold bg-white text-cobalt-700 shadow-xs ring-1 ring-cobalt-600/20 transition";
+        } else {
+          btn.className = "nav-item flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 transition";
+        }
+      });
+
+      // Làm nổi bật nút trên Taskbar Mobile
+      document.querySelectorAll('#mobile-taskbar .m-nav-item').forEach(btn => {
+        if (btn.dataset.page === pageKey) {
+          btn.className = "m-nav-item flex-1 py-2 px-2 rounded-xl text-[11px] font-bold bg-cobalt-600 text-white text-center whitespace-nowrap";
+        } else {
+          btn.className = "m-nav-item flex-1 py-2 px-2 rounded-xl text-[11px] font-semibold bg-slate-100 text-slate-700 text-center whitespace-nowrap";
+        }
+      });
+
+      if (pageKey === 'home') renderHomeDashboard();
+      if (pageKey === 'explore') {
+        renderFacilitiesAndMap();
+        setTimeout(() => { if (appState.mapInstance) appState.mapInstance.invalidateSize(); }, 150);
+      }
+      if (pageKey === 'my-bookings') renderMyBookingsPage();
+
+      updateActiveBookingBadge();
+      lucide.createIcons();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function updateActiveBookingBadge() {
+      const myActiveCount = BOOKINGS_DATA.filter(b => b.is_mine && b.status === 'da_xac_nhan').length;
+      document.getElementById('nav-active-count').textContent = myActiveCount;
+    }
+
+    /**
+     * =========================================================================
+     * 5. RENDER TRANG CHỦ TỔNG QUAN (HOME)
+     * =========================================================================
+     */
+    function renderHomeDashboard() {
+      const quickFacEl = document.getElementById('home-quick-facilities');
+      quickFacEl.innerHTML = FACILITIES_DATA.map(fac => `
+        <div onclick="selectFacilityAndGoExplore('${fac.id}')" class="p-3.5 rounded-2xl border border-slate-200 hover:border-cobalt-500 bg-slate-50/60 hover:bg-white transition cursor-pointer flex items-center justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-md bg-cobalt-100 text-cobalt-800 text-[10px] font-bold">${fac.sport_main}</span>
+              <h4 class="font-bold text-xs sm:text-sm text-slate-900">${fac.name}</h4>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-1">${fac.address} • Khoảng cách: chưa có dữ liệu • Giờ mở cửa: ${fac.open_time}–${fac.close_time}</p>
+          </div>
+          <span class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-cobalt-700 shrink-0">Chọn sân &rarr;</span>
+        </div>
+      `).join('');
+
+      const myBookings = BOOKINGS_DATA.filter(b => b.is_mine && b.status === 'da_xac_nhan');
+      const recentEl = document.getElementById('home-recent-bookings');
+      if (myBookings.length === 0) {
+        recentEl.innerHTML = `
+          <div class="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-2">
+            <p class="text-xs font-semibold text-slate-600">Bạn chưa có lượt đặt sân nào đang giữ chỗ.</p>
+            <button type="button" onclick="navigateTo('explore')" class="px-3.5 py-1.5 rounded-xl bg-cobalt-600 text-white text-xs font-bold">Đặt sân ngay</button>
+          </div>
+        `;
+      } else {
+        recentEl.innerHTML = myBookings.slice(0, 3).map(b => `
+          <div class="p-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/50 space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold text-emerald-800">${b.sub_court_name}</span>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-600 text-white">Đã xác nhận</span>
+            </div>
+            <p class="text-xs font-extrabold text-slate-900">${b.date} | ${b.start_time} – ${b.end_time}</p>
+            <p class="text-[11px] text-slate-500">${b.facility_name}</p>
+          </div>
+        `).join('');
+      }
+    }
+
+    function selectFacilityAndGoExplore(facId) {
+      appState.selectedFacilityId = facId;
+      const fac = FACILITIES_DATA.find(f => f.id === facId);
+      if (fac && fac.sub_courts.length > 0) {
+        appState.selectedSubCourtId = fac.sub_courts[0].id;
+      }
+      navigateTo('explore');
+    }
+
+    /**
+     * =========================================================================
+     * 6. BẢN ĐỒ GIS, CHI TIẾT CƠ SỞ, CHỌN SÂN NHỎ & TIMELINE THEO LƯỢT
+     * =========================================================================
+     */
+    function initOrUpdateLeafletMap(facilities) {
+      if (!appState.mapInstance) {
+        appState.mapInstance = L.map('gis-map').setView([21.0368, 105.7765], 12);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenStreetMap | PostGIS Ready'
+        }).addTo(appState.mapInstance);
+      }
+
+      // Xóa marker cũ
+      appState.mapMarkers.forEach(m => appState.mapInstance.removeLayer(m));
+      appState.mapMarkers = [];
+
+      facilities.filter(fac => Number.isFinite(fac.lat) && Number.isFinite(fac.lng)).forEach(fac => {
+        const marker = L.marker([fac.lat, fac.lng]).addTo(appState.mapInstance);
+        marker.bindPopup(`<b>${fac.name}</b><br>${fac.address}<br>Giờ: ${fac.open_time} - ${fac.close_time}`);
+        marker.on('click', () => {
+          selectFacility(fac.id);
+        });
+        appState.mapMarkers.push(marker);
+      });
+
+      const activeFac = facilities.find(f => f.id === appState.selectedFacilityId) || facilities[0];
+      if (activeFac && Number.isFinite(activeFac.lat) && Number.isFinite(activeFac.lng)) {
+        appState.mapInstance.setView([activeFac.lat, activeFac.lng], 13);
+        document.getElementById('map-coord-display').textContent = `Lat: ${activeFac.lat} | Lng: ${activeFac.lng}`;
+      } else {
+        document.getElementById('map-coord-display').textContent = 'CSDL chưa có tọa độ GIS';
+      }
+    }
+
+    function renderFacilitiesAndMap() {
+      const keyword = document.getElementById('search-facility-input').value.toLowerCase().trim();
+      const sport = document.getElementById('search-sport-filter').value;
+      const maxRadius = parseFloat(document.getElementById('search-radius-filter').value);
+
+      const filtered = FACILITIES_DATA.filter(fac => {
+        const matchKw = !keyword || fac.name.toLowerCase().includes(keyword) || fac.address.toLowerCase().includes(keyword);
+        const matchSport = sport === 'ALL' || fac.sport_main === sport || fac.sub_courts.some(sc => sc.sport === sport);
+        const matchRadius = true;
+        return matchKw && matchSport && matchRadius;
+      });
+
+      document.getElementById('facility-count').textContent = filtered.length;
+      const listEl = document.getElementById('facility-list-container');
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="bg-white p-6 rounded-2xl border border-slate-200 text-center text-xs text-slate-500">Không có cơ sở nào khớp bộ lọc.</div>`;
+        return;
+      }
+
+      if (!filtered.some(f => f.id === appState.selectedFacilityId)) {
+        appState.selectedFacilityId = filtered[0].id;
+        appState.selectedSubCourtId = filtered[0].sub_courts[0]?.id || null;
+      }
+
+      listEl.innerHTML = filtered.map(fac => {
+        const isSelected = fac.id === appState.selectedFacilityId;
+        return `
+          <div onclick="selectFacility('${fac.id}')" class="cursor-pointer p-4 rounded-2xl border transition bg-white ${isSelected ? 'border-cobalt-600 ring-2 ring-cobalt-500/20 shadow-sm' : 'border-slate-200 hover:border-slate-300'}">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-cobalt-50 text-cobalt-700">${fac.sport_main}</span>
+              <span class="text-[11px] font-semibold text-slate-500">Khoảng cách: chưa có dữ liệu</span>
+            </div>
+            <h3 class="font-display font-bold text-sm text-slate-900">${fac.name}</h3>
+            <p class="text-[11px] text-slate-500 mt-1">${fac.address}</p>
+            <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+              <span class="text-slate-600">Giờ hoạt động: <strong>${fac.open_time}–${fac.close_time}</strong></span>
+              <span class="font-bold text-cobalt-600">${fac.sub_courts.length} sân nhỏ</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      initOrUpdateLeafletMap(filtered);
+      renderFacilityDetailAndSubCourts();
+      lucide.createIcons();
+    }
+
+    function selectFacility(facId) {
+      appState.selectedFacilityId = facId;
+      const fac = FACILITIES_DATA.find(f => f.id === facId);
+      if (fac && fac.sub_courts.length > 0) {
+        appState.selectedSubCourtId = fac.sub_courts[0].id;
+      }
+      renderFacilitiesAndMap();
+    }
+
+    function selectSubCourt(subCourtId) {
+      appState.selectedSubCourtId = subCourtId;
+      renderFacilityDetailAndSubCourts();
+    }
+
+    function renderFacilityDetailAndSubCourts() {
+      const fac = FACILITIES_DATA.find(f => f.id === appState.selectedFacilityId) || FACILITIES_DATA[0];
+      const detailEl = document.getElementById('facility-detail-card');
+
+      detailEl.innerHTML = `
+        <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+          <div>
+            <div class="flex items-center gap-2 mb-1">
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Đang hoạt động</span>
+              <span class="text-xs text-slate-400">Mã cơ sở: ${fac.id}</span>
+            </div>
+            <h2 class="font-display font-extrabold text-xl text-slate-900">${fac.name}</h2>
+            <p class="text-xs text-slate-500 mt-1 flex items-center gap-1.5">
+              <i data-lucide="map-pin" class="w-3.5 h-3.5 text-cobalt-600"></i> ${fac.address} • Giờ mở cửa: <strong>${fac.open_time} – ${fac.close_time}</strong>
+            </p>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">Bước 4: Chọn Sân nhỏ bên trong cơ sở</label>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            ${fac.sub_courts.map(sc => {
+              const isSelected = sc.id === appState.selectedSubCourtId;
+              const isMaintenance = sc.status !== 'hoat_dong' || fac.status !== 'hoat_dong';
+              return `
+                <div onclick="selectSubCourt('${sc.id}')" class="cursor-pointer p-3.5 rounded-2xl border transition ${isSelected ? 'border-cobalt-600 bg-cobalt-50/40 ring-2 ring-cobalt-500/20' : 'border-slate-200 hover:border-slate-300 bg-white'}">
+                  <div class="flex items-center justify-between gap-2 mb-1">
+                    <span class="text-[11px] font-bold text-slate-500">${sc.sport}</span>
+                    ${isMaintenance
+                      ? `<span class="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-extrabold">Đang bảo trì (Quy tắc 5)</span>`
+                      : `<span class="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold">Hoạt động</span>`
+                    }
+                  </div>
+                  <h4 class="font-bold text-xs sm:text-sm text-slate-900">${sc.name}</h4>
+                  <p class="text-[11px] text-slate-500 mt-1">${sc.note}</p>
+                  <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between">
+                    <span class="text-xs font-extrabold text-cobalt-700">${formatCurrency(sc.price_per_hour)}/giờ</span>
+                    <span class="text-[11px] font-bold ${isSelected ? 'text-cobalt-700' : 'text-slate-400'}">${isSelected ? 'Đang chọn ✓' : 'Chọn sân này'}</span>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+
+      onBookingDateOrCourtChange();
+      lucide.createIcons();
+    }
+
+    function onBookingDateOrCourtChange() {
+      const dateVal = document.getElementById('booking-date-input').value || TODAY_STR;
+      appState.selectedDate = dateVal;
+
+      const fac = FACILITIES_DATA.find(f => f.id === appState.selectedFacilityId);
+      const subCourt = fac.sub_courts.find(sc => sc.id === appState.selectedSubCourtId) || fac.sub_courts[0];
+
+      document.getElementById('selected-subcourt-badge').textContent = `Đang chọn: ${subCourt.name}`;
+
+      // Khóa nút đặt nếu sân đang bảo trì (Quy tắc 5)
+      const submitBtn = document.getElementById('submit-booking-btn');
+      if (subCourt.status !== 'hoat_dong') {
+        submitBtn.disabled = true;
+        submitBtn.className = "w-full sm:w-auto px-6 py-3 rounded-xl bg-slate-300 text-slate-500 font-bold text-xs sm:text-sm cursor-not-allowed flex items-center justify-center gap-2";
+        submitBtn.innerHTML = `<i data-lucide="ban" class="w-4 h-4"></i><span>Sân đang bảo trì — Không thể đặt</span>`;
+      } else {
+        submitBtn.disabled = false;
+        submitBtn.className = "w-full sm:w-auto px-6 py-3 rounded-xl bg-cobalt-600 hover:bg-cobalt-700 text-white font-bold text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2";
+        submitBtn.innerHTML = `<i data-lucide="check-circle" class="w-4 h-4"></i><span>Kiểm tra & Xác nhận đặt sân</span>`;
+      }
+
+      renderTimelineAndSlotsTable(fac, subCourt, dateVal);
+      previewBookingCalculation();
+      lucide.createIcons();
+    }
+
+    /**
+     * Vẽ thanh Timeline trực quan & Bảng Lượt (Trống / Đã đặt) giống hệt ví dụ Sân Tennis
+     */
+    function renderTimelineAndSlotsTable(fac, subCourt, dateStr) {
+      const activeBookings = BOOKINGS_DATA
+        .filter(b => b.sub_court_id === subCourt.id && b.date === dateStr && b.status !== 'da_huy')
+        .sort((a, b) => timeToMinutes(a.start_time) - timeToMinutes(b.start_time));
+
+      const openMin = timeToMinutes(fac.open_time); // 06:00 = 360
+      const closeMin = timeToMinutes(fac.close_time); // 22:00 = 1320
+      const totalDayMin = closeMin - openMin;
+
+      // Vẽ thanh bar timeline
+      const barEl = document.getElementById('visual-timeline-bar');
+      barEl.innerHTML = activeBookings.map(b => {
+        const bStart = Math.max(openMin, timeToMinutes(b.start_time));
+        const bEnd = Math.min(closeMin, timeToMinutes(b.end_time));
+        const leftPct = ((bStart - openMin) / totalDayMin) * 100;
+        const widthPct = ((bEnd - bStart) / totalDayMin) * 100;
+        return `
+          <div style="left: ${leftPct}%; width: ${widthPct}%;" title="Đã đặt: ${b.start_time} - ${b.end_time}" class="absolute top-0 bottom-0 bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center overflow-hidden border-x border-white/40">
+            ${b.start_time}-${b.end_time}
+          </div>
+        `;
+      }).join('');
+
+      // Xây dựng danh sách các khoảng (Lượt đã đặt & Khoảng trống xen kẽ)
+      const segments = [];
+      let cursor = openMin;
+
+      activeBookings.forEach(b => {
+        const bStart = timeToMinutes(b.start_time);
+        const bEnd = timeToMinutes(b.end_time);
+        if (bStart > cursor) {
+          segments.push({
+            start: minutesToTime(cursor),
+            end: minutesToTime(bStart),
+            status: 'AVAILABLE'
+          });
+        }
+        segments.push({
+          start: b.start_time,
+          end: b.end_time,
+          status: 'BOOKED',
+          bookingId: b.id,
+          isMine: b.is_mine
+        });
+        cursor = Math.max(cursor, bEnd);
+      });
+
+      if (cursor < closeMin) {
+        segments.push({
+          start: minutesToTime(cursor),
+          end: minutesToTime(closeMin),
+          status: 'AVAILABLE'
+        });
+      }
+
+      const tbody = document.getElementById('timeline-slots-table');
+      tbody.innerHTML = segments.map((seg, index) => {
+        const isBooked = seg.status === 'BOOKED';
+        return `
+          <tr class="${isBooked ? 'bg-rose-50/40' : 'bg-emerald-50/30 hover:bg-emerald-50'}">
+            <td class="py-2 px-3 font-bold text-slate-700">${index + 1}</td>
+            <td class="py-2 px-3 font-mono font-bold text-slate-900">${seg.start}–${seg.end}</td>
+            <td class="py-2 px-3">
+              ${isBooked
+                ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-bold text-[11px]">Đã đặt</span>`
+                : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-bold text-[11px]">Còn trống</span>`
+              }
+            </td>
+            <td class="py-2 px-3 text-right">
+              ${isBooked
+                ? (seg.isMine
+                    ? `<button type="button" onclick="cancelBookingById('${seg.bookingId}')" class="text-[11px] font-bold text-rose-600 hover:underline">Hủy lượt của tôi</button>`
+                    : `<span class="text-[11px] text-slate-400">Đã có người đặt</span>`)
+                : `<button type="button" onclick="fillTestTime('${seg.start}', '${seg.end}')" class="px-2.5 py-1 rounded-lg bg-cobalt-600 hover:bg-cobalt-700 text-white text-[11px] font-bold transition">Chọn giờ này</button>`
+              }
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function minutesToTime(mins) {
+      const h = Math.floor(mins / 60).toString().padStart(2, '0');
+      const m = (mins % 60).toString().padStart(2, '0');
+      return `${h}:${m}`;
+    }
+
+    function fillTestTime(start, end) {
+      document.getElementById('input-start-time').value = start;
+      document.getElementById('input-end-time').value = end;
+      previewBookingCalculation();
+      document.getElementById('validation-feedback-box').classList.add('hidden');
+    }
+
+    function previewBookingCalculation() {
+      const fac = FACILITIES_DATA.find(f => f.id === appState.selectedFacilityId);
+      const subCourt = fac.sub_courts.find(sc => sc.id === appState.selectedSubCourtId);
+      const start = document.getElementById('input-start-time').value;
+      const end = document.getElementById('input-end-time').value;
+      const priceBox = document.getElementById('live-price-box');
+
+      const diffMin = timeToMinutes(end) - timeToMinutes(start);
+      if (diffMin <= 0) {
+        priceBox.textContent = "Giờ kết thúc phải > giờ bắt đầu";
+        priceBox.className = "w-full px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700";
+        return;
+      }
+      const hours = diffMin / 60;
+      const total = Math.round(hours * subCourt.price_per_hour);
+      priceBox.textContent = `${formatCurrency(total)} (${hours} giờ)`;
+      priceBox.className = "w-full px-3.5 py-2.5 rounded-xl bg-cobalt-50 border border-cobalt-200 text-sm font-extrabold text-cobalt-800";
+    }
+
+    /**
+     * BƯỚC 6 -> BƯỚC 10 TRONG SƠ ĐỒ: KIỂM TRA LỊCH ĐẶT & GHI NHẬN / TỪ CHỐI
+     */
+    function handleValidateAndBook(e) {
+      e.preventDefault();
+      const fac = FACILITIES_DATA.find(f => f.id === appState.selectedFacilityId);
+      const subCourt = fac.sub_courts.find(sc => sc.id === appState.selectedSubCourtId);
+      const dateStr = document.getElementById('booking-date-input').value;
+      const startTime = document.getElementById('input-start-time').value;
+      const endTime = document.getElementById('input-end-time').value;
+      const feedbackBox = document.getElementById('validation-feedback-box');
+
+      // Kiểm tra 6 quy tắc
+      const check = validateBookingRules(fac, subCourt, dateStr, startTime, endTime);
+
+      if (!check.valid) {
+        // Nhánh "Không" trong sơ đồ: Thông báo đã có người đặt / vi phạm quy tắc & giữ người dùng ở bước chọn thời gian
+        feedbackBox.className = "p-3.5 rounded-2xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold flex items-start gap-2 fade-in";
+        feedbackBox.innerHTML = `<i data-lucide="alert-triangle" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5"></i><div><strong>Từ chối đặt sân:</strong> ${check.reason}</div>`;
+        feedbackBox.classList.remove('hidden');
+        lucide.createIcons();
+        showToast("Không thể đặt sân do trùng lịch hoặc vi phạm quy tắc!", "error");
+        return;
+      }
+
+      // Nhánh "Có" trong sơ đồ: Tính tiền thuê -> Gửi yêu cầu -> Ghi nhận lịch đặt -> Xác nhận đặt sân
+
+      const newBooking = {
+        id: `BK-${Math.floor(2000 + Math.random() * 7999)}`,
+        facility_id: fac.id,
+        facility_name: fac.name,
+        sub_court_id: subCourt.id,
+        sub_court_name: subCourt.name,
+        date: dateStr,
+        start_time: startTime,
+        end_time: endTime,
+        total_price: check.totalPrice,
+        booked_by: appState.currentUser,
+        is_mine: true,
+        status: "da_xac_nhan",
+      };
+
+      BOOKINGS_DATA.push(newBooking);
+
+      feedbackBox.className = "p-3.5 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-semibold flex items-start gap-2 fade-in";
+      feedbackBox.innerHTML = `<i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-600 shrink-0 mt-0.5"></i><div><strong>Xác nhận đặt sân thành công!</strong> Mã phiếu: #${newBooking.id} (${startTime}–${endTime} • ${formatCurrency(check.totalPrice)}). Lịch đã được cập nhật lên timeline.</div>`;
+      feedbackBox.classList.remove('hidden');
+
+      renderTimelineAndSlotsTable(fac, subCourt, dateStr);
+      updateActiveBookingBadge();
+      lucide.createIcons();
+      showToast(`Đã xác nhận đặt ${subCourt.name} (${startTime}–${endTime})!`, "success");
+    }
+
+    function resetExploreFilters() {
+      document.getElementById('search-facility-input').value = '';
+      document.getElementById('search-sport-filter').value = 'ALL';
+      document.getElementById('search-radius-filter').value = '99';
+      renderFacilitiesAndMap();
+    }
+
+    /**
+     * =========================================================================
+     * 7. QUẢN LÝ LỊCH ĐẶT & HỦY SÂN GIẢI PHÓNG KHUNG GIỜ (QUY TẮC 6)
+     * =========================================================================
+     */
+    function filterMyBookings(statusFilter) {
+      appState.bookingFilter = statusFilter;
+      document.querySelectorAll('.bfilter-btn').forEach(btn => {
+        if (btn.dataset.bfilter === statusFilter) {
+          btn.className = "bfilter-btn px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white";
+        } else {
+          btn.className = "bfilter-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700";
+        }
+      });
+      renderMyBookingsPage();
+    }
+
+    function cancelBookingById(bookingId) {
+      const target = BOOKINGS_DATA.find(b => b.id === bookingId);
+      if (!target) return;
+
+      // Quy tắc 6: Chuyển trạng thái sang 'da_huy' -> Timeline tự động giải phóng giờ
+      target.status = "da_huy";
+
+      updateActiveBookingBadge();
+      renderMyBookingsPage();
+
+      // Nếu đang đứng ở trang Explore, cập nhật lại ngay timeline sân
+      const fac = FACILITIES_DATA.find(f => f.id === appState.selectedFacilityId);
+      const subCourt = fac.sub_courts.find(sc => sc.id === appState.selectedSubCourtId);
+      if (fac && subCourt) {
+        renderTimelineAndSlotsTable(fac, subCourt, appState.selectedDate);
+      }
+
+      showToast(`Đã hủy lịch #${bookingId} (${target.start_time}–${target.end_time}). Khung giờ đã được giải phóng thành "Còn trống"!`, "info");
+    }
+
+    function renderMyBookingsPage() {
+      const container = document.getElementById('my-bookings-container');
+      const list = BOOKINGS_DATA.filter(b => b.is_mine && (appState.bookingFilter === 'ALL' || b.status === appState.bookingFilter));
+
+      if (list.length === 0) {
+        container.innerHTML = `
+          <div class="md:col-span-2 bg-white rounded-3xl border border-slate-200 p-10 text-center space-y-3">
+            <p class="text-sm font-bold text-slate-700">Chưa có phiếu đặt sân nào trong mục này.</p>
+            <p class="text-xs text-slate-500">Hãy sang mục "Bản đồ & Chọn sân" để đặt khung giờ thi đấu mới.</p>
+            <button type="button" onclick="navigateTo('explore')" class="px-5 py-2.5 rounded-xl bg-cobalt-600 text-white text-xs font-bold">Đi tới Đặt sân</button>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = list.map(b => {
+        const isCancelled = b.status === 'da_huy';
+        return `
+          <div class="bg-white rounded-3xl border ${isCancelled ? 'border-slate-200 opacity-75' : 'border-cobalt-200 shadow-xs'} p-5 space-y-3.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-mono text-xs font-bold text-slate-500">#${b.id}</span>
+              ${isCancelled
+                ? `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">da_huy (Đã giải phóng khung giờ)</span>`
+                : `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">da_xac_nhan (Đang giữ sân)</span>`
+              }
+            </div>
+
+            <div>
+              <h3 class="font-display font-bold text-base text-slate-900">${b.sub_court_name}</h3>
+              <p class="text-xs text-slate-500 mt-0.5">${b.facility_name}</p>
+            </div>
+
+            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/70 grid grid-cols-2 gap-2 text-xs">
+              <div>
+                <span class="text-slate-400 block text-[11px]">Ngày & Khung giờ</span>
+                <strong class="text-slate-900">${b.date} | ${b.start_time}–${b.end_time}</strong>
+              </div>
+              <div>
+                <span class="text-slate-400 block text-[11px]">Tổng tiền thuê</span>
+                <strong class="text-cobalt-700">${formatCurrency(b.total_price)}</strong>
+              </div>
+            </div>
+
+            ${!isCancelled ? `
+              <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                <span class="text-[11px] text-slate-400">Không chơi nữa? Bấm hủy để nhường sân:</span>
+                <button type="button" onclick="cancelBookingById('${b.id}')" class="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs font-bold transition flex items-center gap-1.5">
+                  <i data-lucide="x-circle" class="w-3.5 h-3.5"></i>
+                  <span>Hủy đặt sân</span>
+                </button>
+              </div>
+            ` : `
+              <div class="pt-2 border-t border-slate-100 text-[11px] text-emerald-700 font-semibold">
+                ✓ Khung giờ ${b.start_time}–${b.end_time} đã được mở lại trên timeline của sân.
+              </div>
+            `}
+          </div>
+        `;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    /**
+     * =========================================================================
+     * 9. MODAL & TOAST
+     * =========================================================================
+     */
+    function toggleRulesModal() {
+      document.getElementById('rules-modal').classList.toggle('hidden');
+      lucide.createIcons();
+    }
+
+    function showToast(msg, type = "info") {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const bg = type === 'error' ? 'bg-rose-950 border-rose-500' : type === 'success' ? 'bg-slate-900 border-emerald-400' : 'bg-slate-800 border-cobalt-400';
+      el.className = `pointer-events-auto p-3.5 rounded-2xl border-l-4 text-white text-xs font-medium shadow-xl flex items-center justify-between gap-3 fade-in ${bg}`;
+      el.innerHTML = `<span>${msg}</span><button type="button" onclick="this.parentElement.remove()" class="text-slate-400 hover:text-white">✕</button>`;
+      container.appendChild(el);
+      setTimeout(() => { if (el.parentElement) el.remove(); }, 4500);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+    });
+  </script>
+</body>
+</html>
